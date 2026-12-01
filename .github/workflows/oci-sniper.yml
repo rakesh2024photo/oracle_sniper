@@ -10,6 +10,11 @@ on:
     # Every 15 min. GitHub cron is best-effort and can start a few minutes late.
     - cron: "*/15 * * * *"
   workflow_dispatch:
+    inputs:
+      check_only:
+        description: Verify OCI authentication without creating a VM
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -59,6 +64,7 @@ jobs:
           BOOT_VOLUME_GB: ${{ vars.BOOT_VOLUME_GB }}
           DISPLAY_NAME: ${{ vars.DISPLAY_NAME }}
           RUN_MINUTES: ${{ vars.RUN_MINUTES }}
+          CHECK_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.check_only || false }}
           RETRY_INTERVAL_SECONDS: ${{ vars.RETRY_INTERVAL_SECONDS }}
         run: python oracle_sniper.py
 
@@ -67,3 +73,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable oci-sniper.yml --repo "${{ github.repository }}"
+
