@@ -13,6 +13,8 @@ All configuration comes from environment variables (see README.md).
 """
 
 import os
+import hashlib
+import hmac
 import re
 import smtplib
 import sys
@@ -20,6 +22,8 @@ import time
 from email.message import EmailMessage
 
 import oci
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 IN_GITHUB = os.environ.get("GITHUB_ACTIONS") == "true"
 
@@ -128,7 +132,7 @@ OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
 RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
-RUN_MINUTES = float(env("RUN_MINUTES", "25"))  # how long one run keeps trying
+RUN_MINUTES = float(env("RUN_MINUTES", "10"))  # leave room before next scheduled run
 
 SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
 SMTP_PORT = int(env("SMTP_PORT", "465"))
@@ -272,8 +276,40 @@ def wait_until_running(compute, instance_id, timeout=600):
 # --------------------------------------------------------------------------- #
 
 
+def validate_credentials():
+    for field, prefix in (("user", "ocid1.user."), ("tenancy", "ocid1.tenancy.")):
+        if not OCI_CONFIG[field].startswith(prefix):
+            fail(f"OCI {field} must be its OCID, not an email, name or password.")
+    raw = OCI_CONFIG["key_content"].replace("\\n", "\n")
+    phrase = OCI_CONFIG.get("pass_phrase")
+    try:
+        key = serialization.load_pem_private_key(
+            raw.encode(), password=phrase.encode() if phrase else None
+        )
+    except (ValueError, TypeError):
+        fail("OCI_PRIVATE_KEY is not a readable PEM private key. Use the API signing key and check OCI_KEY_PASSPHRASE.")
+    if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
+        fail("OCI_PRIVATE_KEY must be an RSA API signing key of at least 2048 bits.")
+    public_der = key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    digest = hashlib.md5(public_der, usedforsecurity=False).hexdigest()
+    expected = ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
+    if not hmac.compare_digest(expected, OCI_CONFIG["fingerprint"].lower()):
+        fail("OCI_FINGERPRINT does not match OCI_PRIVATE_KEY. Copy both from the same API key entry in Oracle User > API Keys.")
+    OCI_CONFIG["key_content"] = raw
+    log("API signing key and fingerprint match locally.")
+
+
 def run():
+    validate_credentials()
     identity = oci.identity.IdentityClient(OCI_CONFIG)
+    # Read-only signed request: verifies authentication before attempting a launch.
+    pick_availability_domain(identity)
+    log("OCI authentication check passed.")
+    if env("CHECK_ONLY", "false").lower() == "true":
+        log("Check-only mode: no instance will be created.")
+        return
     compute = oci.core.ComputeClient(OCI_CONFIG)
     network = oci.core.VirtualNetworkClient(OCI_CONFIG)
 
@@ -334,8 +370,7 @@ def run():
                             f"Every size was refused with a limit error:\n{err.message}\n\n"
                             "You probably already use your free A1 quota on another instance.",
                         )
-                        set_github_output("done", "true")
-                        return
+                        fail("All configured sizes exceed service limits. Check quota; workflow remains enabled.")
                     continue
                 raise
 
@@ -390,3 +425,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -27,6 +27,39 @@ details. After success the workflow **disables itself**.
 
 ## Setup
 
+### Fixing `401 NotAuthenticated: Failed to verify the HTTP(S) Signature`
+
+This is an API authentication failure, before any capacity check or VM launch.
+The script uses an OCI API signing key; your Oracle website password is not used.
+
+1. Open Oracle Console → your user profile → API Keys. Open the configuration
+   preview for the API key you intend to use.
+2. In GitHub → this repository → Settings → Secrets and variables → Actions,
+   update repository secrets `OCI_USER_OCID`, `OCI_TENANCY_OCID` and
+   `OCI_FINGERPRINT` from that same configuration preview.
+3. Set `OCI_PRIVATE_KEY` to the complete PEM private key corresponding to that
+   API key, including BEGIN/END lines. A public key, SSH key, filename or console
+   password is not a substitute. If encrypted, set `OCI_KEY_PASSPHRASE` too.
+   Never paste private keys into issues, chat or source files.
+4. Set repository variable `OCI_REGION` to your intended OCI region; when empty
+   the script defaults to `ap-mumbai-1`.
+5. In Actions → OCI A1 Sniper → Run workflow, leave **check_only** checked.
+   This verifies the key/fingerprint locally and performs a signed read-only
+   availability-domain request. No VM is created in this mode.
+6. After the authentication check passes, uncheck **check_only** to attempt a
+   launch manually, or let the scheduled workflow try automatically.
+
+The public half of the API signing key must be registered on the exact OCI user
+identified by `OCI_USER_OCID`. A local fingerprint match alone cannot verify that
+registration. If 401 persists, replace the four secrets together from a newly
+registered API key. See [Oracle signing-key documentation](https://docs.oracle.com/en-us/iaas/Content/API/Concepts/apisigningkey.htm).
+
+Scheduled runs still attempt launches. The default attempt window is 10 minutes,
+leaving room before the next 15-minute schedule. Check an existing `RUN_MINUTES`
+repository variable too: it overrides this default. GitHub schedules are best
+effort, so an exact 15-minute start time is not guaranteed. A service-limit error
+fails the run and leaves the workflow enabled; it is not treated as VM success.
+
 ### 1. Get your own copy
 **Fork** this repository (or copy the files into a new repository). On a fork, open the
 **Actions** tab and click *"I understand my workflows, go ahead and enable them"*.
@@ -149,3 +182,4 @@ RUN_MINUTES=100000 python oracle_sniper.py
 ## Disclaimer
 This project only uses Oracle's official API. You are responsible for complying with the Oracle
 Cloud and GitHub terms of service for your own accounts.
+
