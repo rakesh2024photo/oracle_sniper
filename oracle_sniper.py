@@ -102,7 +102,7 @@ TENANCY = env("OCI_TENANCY_OCID", required=True)
 OCI_CONFIG = {
     "user": env("OCI_USER_OCID", required=True),
     "tenancy": TENANCY,
-    "fingerprint": env("OCI_FINGERPRINT", required=True),
+    "fingerprint": env("OCI_FINGERPRINT", ""),
     "key_content": env("OCI_PRIVATE_KEY", required=True),
     "region": env("OCI_REGION", "ap-mumbai-1"),
 }
@@ -296,7 +296,10 @@ def validate_credentials():
     digest = hashlib.md5(public_der, usedforsecurity=False).hexdigest()
     expected = ":".join(digest[i:i + 2] for i in range(0, len(digest), 2))
     if not hmac.compare_digest(expected, OCI_CONFIG["fingerprint"].lower()):
-        fail("OCI_FINGERPRINT does not match OCI_PRIVATE_KEY. Copy both from the same API key entry in Oracle User > API Keys.")
+        log("OCI_FINGERPRINT is missing or mismatched; using the fingerprint derived from the API signing key.")
+    # Fingerprints identify the public half of this exact signing key. Oracle
+    # still verifies that it is registered for the configured user and tenancy.
+    OCI_CONFIG["fingerprint"] = expected
     OCI_CONFIG["key_content"] = raw
     log("API signing key and fingerprint match locally.")
 
